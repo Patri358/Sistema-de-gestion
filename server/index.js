@@ -81,15 +81,24 @@ function gramosDisponibles(producto) {
   if (!esProductoPeso(producto)) return 0;
   const unidades = Number(producto.cantidad) || 0;
   const gramosPorUnidad = Number(producto.gramos_por_unidad) || 0;
-  const parcial = Number(producto.gramos_disponibles) || 0;
-  if (unidades <= 0 || gramosPorUnidad <= 0) return 0;
-  return (unidades - 1) * gramosPorUnidad + Math.min(parcial, gramosPorUnidad);
+  const parcial = Math.max(0, Number(producto.gramos_disponibles) || 0);
+  if (gramosPorUnidad <= 0) return 0;
+  if (unidades > 0) return (unidades - 1) * gramosPorUnidad + Math.min(parcial, gramosPorUnidad);
+  if (unidades < 0) return unidades * gramosPorUnidad + Math.min(parcial, gramosPorUnidad);
+  return Math.min(parcial, gramosPorUnidad);
 }
 
 function stockPorGramos(producto, gramos) {
   const gramosPorUnidad = Number(producto.gramos_por_unidad) || 0;
-  if (!esProductoPeso(producto) || gramosPorUnidad <= 0 || gramos <= 0) {
+  if (!esProductoPeso(producto) || gramosPorUnidad <= 0 || gramos === 0) {
     return { cantidad: 0, gramosDisponibles: 0 };
+  }
+  if (gramos < 0) {
+    const cantidad = Math.floor(gramos / gramosPorUnidad);
+    return {
+      cantidad,
+      gramosDisponibles: gramos - cantidad * gramosPorUnidad,
+    };
   }
   const cantidad = Math.ceil(gramos / gramosPorUnidad);
   return {
@@ -125,6 +134,7 @@ const SECCIONES_USUARIO = [
   'categorias',
   'proveedores',
   'vencimientos',
+  'promociones',
 ];
 
 const PERMISOS_EMPLEADO = [
@@ -375,10 +385,9 @@ function parseProducto(
     cantidadRaw === '' ||
     cantidadRaw === null ||
     cantidadRaw === undefined ||
-    !Number.isInteger(cantidad) ||
-    cantidad < 0
+    !Number.isInteger(cantidad)
   ) {
-    throw httpError(400, 'La cantidad debe ser un número entero mayor o igual a 0');
+    throw httpError(400, 'La cantidad debe ser un número entero');
   }
 
   let gramosPorUnidad = null;
@@ -403,8 +412,8 @@ function parseProducto(
       Number(productoAnterior.gramos_por_unidad) !== gramosPorUnidad;
     gramosDisponibles = reiniciarParcial
       ? gramosPorUnidad
-      : Number(productoAnterior.gramos_disponibles) || 0;
-    if (cantidad <= 0) gramosDisponibles = 0;
+      : Math.max(0, Number(productoAnterior.gramos_disponibles) || 0);
+    if (cantidad < 0) gramosDisponibles = 0;
     if (gramosDisponibles > gramosPorUnidad) gramosDisponibles = gramosPorUnidad;
   }
 
@@ -436,6 +445,151 @@ function parseProducto(
     tipo,
     gramos_por_unidad: gramosPorUnidad,
     gramos_disponibles: gramosDisponibles,
+  };
+}
+
+const CATEGORIA_PROMOCIONES = 'Promociones';
+
+function asegurarCategoriaPromociones() {
+  db.prepare('INSERT OR IGNORE INTO categorias (nombre) VALUES (?)').run(CATEGORIA_PROMOCIONES);
+}
+
+function itemsPromocion(promocionId) {
+  return db
+    .prepare(
+      `SELECT pi.producto_id, pi.cantidad, p.nombre, p.precio, p.activo, p.tipo
+       FROM promocion_items pi
+       INNER JOIN productos p ON p.id = pi.producto_id
+       WHERE pi.promocion_id = ?
+       ORDER BY p.nombre COLLATE NOCASE ASC`
+    )
+    .all(promocionId)
+    .map((fila) => ({
+      productoId: fila.producto_id,
+      nombre: fila.nombre,
+      cantidad: fila.cantidad,
+      precio: fila.precio,
+      activo: fila.activo,
+      tipo: fila.tipo,
+    }));
+}
+
+function stockPromocion(promocionId) {
+  const items = itemsPromocion(promocionId);
+  if (!items.length) return 0;
+  const buscar = db.prepare('SELECT cantidad, gramos_disponibles FROM productos WHERE id = ?');
+  return Math.max(
+    0,
+    Math.min(
+      ...items.map((item) => {
+        const componente = buscar.get(item.productoId);
+        if (!componente) return 0;
+        return Math.floor(Number(componente.cantidad) / item.cantidad);
+      })
+    )
+  );
+}
+
+function precioSueltoPromocion(items) {
+  return round2(items.reduce((total, item) => total + Number(item.precio) * item.cantidad, 0));
+}
+
+function promocionConDetalle(fila) {
+  const componentes = itemsPromocion(fila.id);
+  const precioSuelto = precioSueltoPromocion(componentes);
+  return {
+    ...fila,
+    esPromocion: true,
+    componentes,
+    precioSuelto,
+    ahorro: round2(precioSuelto - Number(fila.precio)),
+    cantidad: stockPromocion(fila.id),
+  };
+}
+
+function listarProductos() {
+  const productos = db
+    .prepare('SELECT * FROM productos ORDER BY nombre COLLATE NOCASE ASC')
+    .all();
+  return productos.map((producto) =>
+    Number(producto.es_promocion) === 1 ? promocionConDetalle(producto) : producto
+  );
+}
+
+function guardarItemsPromocion(promocionId, items) {
+  db.prepare('DELETE FROM promocion_items WHERE promocion_id = ?').run(promocionId);
+  const insertar = db.prepare(
+    'INSERT INTO promocion_items (promocion_id, producto_id, cantidad) VALUES (?, ?, ?)'
+  );
+  for (const item of items) {
+    insertar.run(promocionId, item.productoId, item.cantidad);
+  }
+}
+
+function parsePromocion(body, existente = null) {
+  const nombre = String(body?.nombre ?? '').trim();
+  if (!nombre) throw httpError(400, 'El nombre de la promoción es obligatorio');
+  if (nombre.length > 120) throw httpError(400, 'El nombre no puede superar los 120 caracteres');
+
+  const precio = Number(body?.precio);
+  if (body?.precio === '' || body?.precio === null || body?.precio === undefined || !Number.isFinite(precio) || precio < 0) {
+    throw httpError(400, 'El precio de la promoción debe ser un número mayor o igual a 0');
+  }
+
+  const imagen =
+    typeof body?.imagen === 'string' && body.imagen.startsWith('data:image/') ? body.imagen : null;
+  if (imagen && imagen.length > 4_500_000) {
+    throw httpError(400, 'La imagen es demasiado grande (máximo aproximado 3 MB)');
+  }
+
+  let activo = existente ? Number(existente.activo) : 1;
+  if (body?.activo !== undefined && body?.activo !== null) {
+    if (typeof body.activo === 'boolean') activo = body.activo ? 1 : 0;
+    else if ([0, 1, '0', '1'].includes(body.activo)) activo = Number(body.activo);
+    else throw httpError(400, 'El estado de la promoción es inválido');
+  }
+
+  if (!Array.isArray(body?.items) || body.items.length === 0) {
+    throw httpError(400, 'La promoción debe incluir al menos un producto');
+  }
+
+  const buscarProducto = db.prepare('SELECT * FROM productos WHERE id = ?');
+  const items = new Map();
+  for (const raw of body.items) {
+    const productoId = Number(raw?.productoId ?? raw?.producto_id);
+    const cantidad = Number(raw?.cantidad);
+    if (!Number.isInteger(productoId) || productoId <= 0) {
+      throw httpError(400, 'Uno de los productos de la promoción es inválido');
+    }
+    if (!Number.isInteger(cantidad) || cantidad <= 0) {
+      throw httpError(400, 'Las cantidades de la promoción deben ser enteros mayores que 0');
+    }
+    const producto = buscarProducto.get(productoId);
+    if (!producto || Number(producto.es_promocion) === 1) {
+      throw httpError(400, 'Uno de los productos de la promoción no existe');
+    }
+    if (Number(producto.activo) !== 1) {
+      throw httpError(400, `El producto "${producto.nombre}" está deshabilitado`);
+    }
+    if (esProductoPeso(producto)) {
+      throw httpError(400, `El producto "${producto.nombre}" es por peso y no puede integrar una promoción`);
+    }
+    const anterior = items.get(productoId);
+    items.set(productoId, {
+      productoId,
+      cantidad: (anterior?.cantidad ?? 0) + cantidad,
+      nombre: producto.nombre,
+      precio: producto.precio,
+    });
+  }
+
+  return {
+    nombre,
+    categoria: CATEGORIA_PROMOCIONES,
+    precio: round2(precio),
+    imagen,
+    activo,
+    items: [...items.values()],
   };
 }
 
@@ -653,7 +807,7 @@ function registrarMovimientoStock({
   cantidadMovimiento = null,
 }) {
   const delta = Number(cantidadNueva) - Number(cantidadAnterior);
-  if (!Number.isFinite(delta) || delta === 0) return;
+  if (!Number.isFinite(delta) || (delta === 0 && cantidadMovimiento === null)) return;
   const iso = fecha.toISOString();
   db.prepare(
     `INSERT INTO movimientos_stock
@@ -984,36 +1138,154 @@ app.get('/api/productos', (req, res) => {
   const busqueda = String(req.query.busqueda ?? '').trim();
   const categoria = String(req.query.categoria ?? '').trim();
 
-  const condiciones = [];
-  const params = [];
-
+  let productos = listarProductos();
   if (busqueda) {
-    condiciones.push('(nombre LIKE ? COLLATE NOCASE OR codigo_barras LIKE ? COLLATE NOCASE)');
-    params.push(`%${busqueda}%`, `%${busqueda}%`);
+    const texto = busqueda.toLocaleLowerCase('es');
+    productos = productos.filter(
+      (producto) =>
+        String(producto.nombre).toLocaleLowerCase('es').includes(texto) ||
+        String(producto.codigo_barras ?? '').toLocaleLowerCase('es').includes(texto)
+    );
   }
   if (categoria) {
-    condiciones.push('categoria = ? COLLATE NOCASE');
-    params.push(categoria);
+    const texto = categoria.toLocaleLowerCase('es');
+    productos = productos.filter(
+      (producto) => String(producto.categoria).toLocaleLowerCase('es') === texto
+    );
   }
-
-  const where = condiciones.length ? `WHERE ${condiciones.join(' AND ')}` : '';
-  const productos = db
-    .prepare(`SELECT * FROM productos ${where} ORDER BY nombre COLLATE NOCASE ASC`)
-    .all(...params);
 
   res.json(productos);
 });
 
+app.get('/api/promociones', puedeSeccion('promociones'), (_req, res) => {
+  const promociones = listarProductos()
+    .filter((producto) => Number(producto.es_promocion) === 1)
+    .map(promocionConDetalle);
+  res.json(promociones);
+});
+
+app.post('/api/promociones', puedeSeccion('promociones'), (req, res, next) => {
+  try {
+    const datos = parsePromocion(req.body);
+    asegurarCategoriaPromociones();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const info = db
+        .prepare(
+          `INSERT INTO productos
+             (nombre, categoria, precio, cantidad, stock_minimo, imagen, activo, tipo, es_promocion)
+           VALUES (?, ?, ?, 0, 0, ?, ?, 'unidad', 1)`
+        )
+        .run(datos.nombre, datos.categoria, datos.precio, datos.imagen, datos.activo);
+      const id = Number(info.lastInsertRowid);
+      guardarItemsPromocion(id, datos.items);
+      db.exec('COMMIT');
+      res.status(201).json(promocionConDetalle(db.prepare('SELECT * FROM productos WHERE id = ?').get(id)));
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/promociones/:id', puedeSeccion('promociones'), (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Id inválido');
+    const existente = db.prepare('SELECT * FROM productos WHERE id = ?').get(id);
+    if (!existente || Number(existente.es_promocion) !== 1) {
+      throw httpError(404, 'Promoción no encontrada');
+    }
+    const datos = parsePromocion(req.body, existente);
+    asegurarCategoriaPromociones();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare(
+        `UPDATE productos
+         SET nombre = ?, categoria = ?, precio = ?, imagen = ?, activo = ?
+         WHERE id = ?`
+      ).run(datos.nombre, datos.categoria, datos.precio, datos.imagen, datos.activo, id);
+      guardarItemsPromocion(id, datos.items);
+      db.exec('COMMIT');
+      res.json(promocionConDetalle(db.prepare('SELECT * FROM productos WHERE id = ?').get(id)));
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.patch('/api/promociones/:id/estado', puedeSeccion('promociones'), (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Id inválido');
+    const existente = db.prepare('SELECT * FROM productos WHERE id = ?').get(id);
+    if (!existente || Number(existente.es_promocion) !== 1) {
+      throw httpError(404, 'Promoción no encontrada');
+    }
+    const raw = req.body?.activo;
+    let activo;
+    if (typeof raw === 'boolean') activo = raw ? 1 : 0;
+    else if ([0, 1, '0', '1'].includes(raw)) activo = Number(raw);
+    else throw httpError(400, 'El estado de la promoción es inválido');
+    db.prepare('UPDATE productos SET activo = ? WHERE id = ?').run(activo, id);
+    res.json(promocionConDetalle(db.prepare('SELECT * FROM productos WHERE id = ?').get(id)));
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get('/api/productos/stock-bajo', puedeSeccion('stock-bajo'), (_req, res) => {
-  const productos = db
-    .prepare(
-      `SELECT * FROM productos
-       WHERE cantidad < stock_minimo AND activo = 1
-       ORDER BY cantidad ASC, nombre COLLATE NOCASE ASC`
-    )
-    .all();
+  const productos = listarProductos()
+    .filter((producto) => Number(producto.activo) === 1 && producto.cantidad < producto.stock_minimo)
+    .sort((a, b) => a.cantidad - b.cantidad || a.nombre.localeCompare(b.nombre, 'es'));
 
   res.json({ productos });
+});
+
+app.get('/api/stock/resumen', puedeSeccion('stock-bajo'), (_req, res) => {
+  const todos = listarProductos();
+  const activos = todos.filter((producto) => Number(producto.activo) === 1);
+  const ordenStock = (a, b) => a.cantidad - b.cantidad || a.nombre.localeCompare(b.nombre, 'es');
+
+  const stockBajo = activos
+    .filter((producto) => {
+      const minimo = Number(producto.stock_minimo ?? STOCK_BAJO_LIMITE);
+      return producto.cantidad > 0 && producto.cantidad < minimo;
+    })
+    .sort(ordenStock);
+  const sinStock = activos.filter((producto) => producto.cantidad <= 0).sort(ordenStock);
+
+  const limite = new Date();
+  limite.setDate(limite.getDate() - 30);
+  const desde = localDay(limite);
+  const vendidos = new Set(
+    db
+      .prepare(
+        `SELECT DISTINCT CAST(json_extract(j.value, '$.productoId') AS INTEGER) AS productoId
+         FROM ventas v, json_each(v.resumen) j
+         WHERE v.dia >= ?`
+      )
+      .all(desde)
+      .map((fila) => fila.productoId)
+  );
+  const sinMovimiento = activos.filter((producto) => !vendidos.has(producto.id));
+  const valorInventario = Math.round(
+    activos.reduce((total, producto) => total + producto.cantidad * producto.precio, 0) * 100
+  ) / 100;
+
+  res.json({
+    activos: activos.length,
+    stockBajo,
+    sinStock,
+    sinMovimiento,
+    valorInventario,
+    desde,
+  });
 });
 
 app.get('/api/productos/buscar-codigo', (req, res, next) => {
@@ -1246,9 +1518,6 @@ app.post('/api/movimientos-stock/baja', puedeSeccion('movimientos'), (req, res, 
     const disponible = esProductoPeso(producto)
       ? gramosDisponibles(producto)
       : Number(producto.cantidad) || 0;
-    if (cantidad > disponible) {
-      throw httpError(409, `Stock insuficiente para ${producto.nombre} (disponible: ${disponible})`);
-    }
 
     const cantidadAnterior = Number(producto.cantidad);
     const gramosAnteriores = Number(producto.gramos_disponibles) || 0;
@@ -1273,7 +1542,7 @@ app.post('/api/movimientos-stock/baja', puedeSeccion('movimientos'), (req, res, 
       registrarMovimientoStock({
         productoId,
         productoNombre: producto.nombre,
-        tipo: 'ajuste',
+        tipo: 'baja',
         motivo,
         cantidadAnterior,
         cantidadNueva,
@@ -1738,6 +2007,9 @@ app.put('/api/productos/:id', puedeSeccion('categorias'), (req, res, next) => {
 
     const existente = db.prepare('SELECT * FROM productos WHERE id = ?').get(id);
     if (!existente) throw httpError(404, 'Producto no encontrado');
+    if (Number(existente.es_promocion) === 1) {
+      throw httpError(409, 'Las promociones se editan desde la sección Promociones');
+    }
 
     const producto = parseProducto(
       req.body,
@@ -1810,9 +2082,23 @@ app.delete('/api/productos/:id', puedeSeccion('categorias'), (req, res, next) =>
 
     db.exec('BEGIN IMMEDIATE');
     try {
+      const existente = db.prepare('SELECT es_promocion FROM productos WHERE id = ?').get(id);
+      if (!existente) throw httpError(404, 'Producto no encontrado');
+      if (Number(existente.es_promocion) === 1) {
+        throw httpError(409, 'Las promociones solo se pueden desactivar');
+      }
+
+      const promocionesAfectadas = db
+        .prepare('SELECT DISTINCT promocion_id FROM promocion_items WHERE producto_id = ?')
+        .all(id)
+        .map((fila) => fila.promocion_id);
       const info = db.prepare('DELETE FROM productos WHERE id = ?').run(id);
-      if (info.changes === 0) throw httpError(404, 'Producto no encontrado');
       db.prepare('DELETE FROM vencimientos WHERE producto_id = ?').run(id);
+      db.prepare('DELETE FROM promocion_items WHERE producto_id = ?').run(id);
+      for (const promocionId of promocionesAfectadas) {
+        db.prepare('DELETE FROM promocion_items WHERE promocion_id = ?').run(promocionId);
+        db.prepare('DELETE FROM productos WHERE id = ? AND es_promocion = 1').run(promocionId);
+      }
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
@@ -1912,7 +2198,7 @@ function productosMasVencidos() {
       `SELECT producto_id AS productoId, producto_nombre AS producto,
               SUM(ABS(COALESCE(cantidad_movimiento, delta))) AS unidades
        FROM movimientos_stock
-       WHERE tipo = 'ajuste'
+       WHERE tipo IN ('ajuste', 'baja')
          AND motivo IN ('Vencimiento', 'Producto vencido')
          AND (delta < 0 OR cantidad_movimiento > 0)
        GROUP BY producto_id, producto_nombre
@@ -2130,7 +2416,7 @@ app.get('/api/ventas', puedeSeccion('estadisticas'), (req, res, next) => {
 function construirResumenConStock(agrupados, permitirInactivos = new Set()) {
   const buscarProducto = db.prepare(
     `SELECT id, nombre, categoria, precio, cantidad, codigo_barras, activo,
-            tipo, gramos_por_unidad, gramos_disponibles
+            tipo, gramos_por_unidad, gramos_disponibles, es_promocion
      FROM productos WHERE id = ?`
   );
   const actualizarStock = db.prepare(
@@ -2147,15 +2433,64 @@ function construirResumenConStock(agrupados, permitirInactivos = new Set()) {
       throw httpError(409, `El producto "${producto.nombre}" está deshabilitado`);
     }
 
-    const peso = esProductoPeso(producto);
-    const disponible = gramosDisponibles(producto) || producto.cantidad;
-    if (disponible < cantidad) {
-      throw httpError(
-        409,
-        `Stock insuficiente para "${producto.nombre}" (disponible: ${disponible}${peso ? ' g' : ''})`
-      );
+    if (Number(producto.es_promocion) === 1) {
+      const componentes = itemsPromocion(producto.id);
+      if (!componentes.length) {
+        throw httpError(409, `La promoción "${producto.nombre}" no tiene productos configurados`);
+      }
+
+      const componentesVenta = [];
+      for (const componente of componentes) {
+        const fila = buscarProducto.get(componente.productoId);
+        if (!fila) throw httpError(404, 'Uno de los productos de la promoción ya no existe');
+        if (!fila.activo && !permitirInactivos.has(fila.id)) {
+          throw httpError(409, `El producto "${fila.nombre}" está deshabilitado`);
+        }
+        if (esProductoPeso(fila)) {
+          throw httpError(409, `El producto "${fila.nombre}" es por peso y no puede venderse en una promoción`);
+        }
+        const requerido = componente.cantidad * cantidad;
+        if (fila.cantidad < requerido) {
+          throw httpError(409, `Stock insuficiente para "${fila.nombre}" en la promoción "${producto.nombre}"`);
+        }
+        const cantidadNueva = fila.cantidad - requerido;
+        actualizarStock.run(cantidadNueva, fila.gramos_disponibles, fila.id);
+        if (cantidadNueva === 0) borrarVencimientosSiStockCero(fila.id);
+        movimientos.push({
+          productoId: fila.id,
+          productoNombre: fila.nombre,
+          cantidadAnterior: fila.cantidad,
+          cantidadNueva,
+        });
+        componentesVenta.push({
+          productoId: fila.id,
+          nombre: fila.nombre,
+          cantidad: componente.cantidad,
+          precio: fila.precio,
+        });
+      }
+
+      const subtotalPromo = round2(producto.precio * cantidad);
+      total += subtotalPromo;
+      resumen.push({
+        productoId: producto.id,
+        nombre: producto.nombre,
+        categoria: producto.categoria,
+        codigo_barras: producto.codigo_barras,
+        precio: producto.precio,
+        precioUnidad: producto.precio,
+        cantidad,
+        tipo: 'unidad',
+        gramos: null,
+        gramosPorUnidad: null,
+        subtotal: subtotalPromo,
+        esPromocion: true,
+        componentes: componentesVenta,
+      });
+      continue;
     }
 
+    const peso = esProductoPeso(producto);
     const gramosPorUnidad = peso ? Number(producto.gramos_por_unidad) : null;
     const subtotal = round2(
       peso ? (producto.precio * cantidad) / gramosPorUnidad : producto.precio * cantidad
@@ -2295,6 +2630,12 @@ app.put('/api/ventas/:id', puedeSeccion('estadisticas'), (req, res, next) => {
     const { metodoPago, agrupados } = parseVenta(req.body?.metodoPago, req.body?.items);
     const itemsAnteriores = JSON.parse(existente.resumen);
     const productosAnteriores = new Set(itemsAnteriores.map((item) => item.productoId));
+    const idsComponentesAnteriores = new Set();
+    for (const item of itemsAnteriores) {
+      if (!item.esPromocion) continue;
+      const componentes = item.componentes ?? itemsPromocion(item.productoId);
+      for (const componente of componentes) idsComponentesAnteriores.add(componente.productoId);
+    }
     const tipoRaw =
       req.body?.descuentoTipo !== undefined ? req.body.descuentoTipo : existente.descuento_tipo;
     const valorRaw =
@@ -2313,10 +2654,18 @@ app.put('/api/ventas/:id', puedeSeccion('estadisticas'), (req, res, next) => {
     db.exec('BEGIN IMMEDIATE');
     try {
       const buscarStock = db.prepare('SELECT * FROM productos WHERE id = ?');
-      const idsAfectados = new Set([
-        ...itemsAnteriores.map((item) => item.productoId),
-        ...agrupados.keys(),
-      ]);
+      const idsAfectados = new Set([...productosAnteriores, ...idsComponentesAnteriores]);
+      for (const productoId of agrupados.keys()) {
+        const fila = buscarStock.get(productoId);
+        if (!fila) continue;
+        if (Number(fila.es_promocion) === 1) {
+          for (const componente of itemsPromocion(productoId)) {
+            idsAfectados.add(componente.productoId);
+          }
+        } else {
+          idsAfectados.add(productoId);
+        }
+      }
       const stockAntes = new Map();
       for (const productoId of idsAfectados) {
         const actual = buscarStock.get(productoId);
@@ -2327,15 +2676,26 @@ app.put('/api/ventas/:id', puedeSeccion('estadisticas'), (req, res, next) => {
         'UPDATE productos SET cantidad = ?, gramos_disponibles = ? WHERE id = ?'
       );
       for (const item of itemsAnteriores) {
+        if (item.esPromocion) {
+          const componentes = item.componentes ?? itemsPromocion(item.productoId);
+          for (const componente of componentes) {
+            const producto = buscarStock.get(componente.productoId);
+            if (!producto) continue;
+            const nuevoStock = devolverStock(producto, componente.cantidad * item.cantidad);
+            restaurarStock.run(nuevoStock.cantidad, nuevoStock.gramosDisponibles, producto.id);
+          }
+          continue;
+        }
         const producto = buscarStock.get(item.productoId);
         if (!producto) continue;
         const nuevoStock = devolverStock(producto, item.gramos ?? item.cantidad);
         restaurarStock.run(nuevoStock.cantidad, nuevoStock.gramosDisponibles, item.productoId);
       }
 
+      const permitidosEdicion = new Set([...productosAnteriores, ...idsComponentesAnteriores]);
       const { resumen, total: subtotal } = construirResumenConStock(
         agrupados,
-        productosAnteriores
+        permitidosEdicion
       );
       const { descuentoTipo, descuentoValor, descuento } = parseDescuento(
         tipoRaw,

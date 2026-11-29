@@ -14,6 +14,12 @@ if (!fs.existsSync(dataDir)) {
 const dbPathEnv = process.env.ALMACEN_DB_PATH;
 export const dbPath =
   dbPathEnv && path.isAbsolute(dbPathEnv) ? dbPathEnv : path.join(dataDir, dbPathEnv || 'almacen.db');
+
+const dbDir = path.dirname(dbPath);
+if (!fs.existsSync(dbDir)) {
+  fs.mkdirSync(dbDir, { recursive: true });
+}
+
 export const db = new DatabaseSync(dbPath);
 
 db.exec(`
@@ -30,14 +36,22 @@ db.exec(`
     nombre TEXT NOT NULL,
     categoria TEXT NOT NULL,
     precio REAL NOT NULL CHECK (precio >= 0),
-    cantidad INTEGER NOT NULL DEFAULT 0 CHECK (cantidad >= 0),
+    cantidad INTEGER NOT NULL DEFAULT 0,
     stock_minimo INTEGER NOT NULL DEFAULT 10 CHECK (stock_minimo >= 0),
     imagen TEXT,
     codigo_barras TEXT UNIQUE,
     activo INTEGER NOT NULL DEFAULT 1,
     tipo TEXT NOT NULL DEFAULT 'unidad' CHECK (tipo IN ('unidad', 'peso')),
     gramos_por_unidad INTEGER CHECK (gramos_por_unidad IS NULL OR gramos_por_unidad > 0),
-    gramos_disponibles INTEGER CHECK (gramos_disponibles IS NULL OR gramos_disponibles >= 0)
+    gramos_disponibles INTEGER,
+    es_promocion INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS promocion_items (
+    promocion_id INTEGER NOT NULL,
+    producto_id INTEGER NOT NULL,
+    cantidad INTEGER NOT NULL CHECK (cantidad > 0),
+    PRIMARY KEY (promocion_id, producto_id)
   );
 
   CREATE TABLE IF NOT EXISTS ventas (
@@ -156,6 +170,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_proveedor_productos_producto
     ON proveedor_productos (producto_id);
   CREATE INDEX IF NOT EXISTS idx_vencimientos_fecha ON vencimientos (fecha);
+  CREATE INDEX IF NOT EXISTS idx_promocion_items_promocion ON promocion_items (promocion_id);
+  CREATE INDEX IF NOT EXISTS idx_promocion_items_producto ON promocion_items (producto_id);
 `);
 
 function asegurarColumna(tabla, columna, definicion) {
@@ -175,6 +191,50 @@ db.exec(
    SET gramos_disponibles = gramos_por_unidad
    WHERE tipo = 'peso' AND cantidad > 0 AND gramos_por_unidad > 0 AND gramos_disponibles IS NULL`
 );
+
+const productosSql = db
+  .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'productos'")
+  .get()?.sql;
+
+if (/CHECK\s*\(\s*cantidad\s*>=\s*0\s*\)/i.test(productosSql ?? '')) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`
+      ALTER TABLE productos RENAME TO productos_legacy;
+      CREATE TABLE productos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre TEXT NOT NULL,
+        categoria TEXT NOT NULL,
+        precio REAL NOT NULL CHECK (precio >= 0),
+        cantidad INTEGER NOT NULL DEFAULT 0,
+        stock_minimo INTEGER NOT NULL DEFAULT 10 CHECK (stock_minimo >= 0),
+        imagen TEXT,
+        codigo_barras TEXT UNIQUE,
+        activo INTEGER NOT NULL DEFAULT 1,
+        tipo TEXT NOT NULL DEFAULT 'unidad' CHECK (tipo IN ('unidad', 'peso')),
+        gramos_por_unidad INTEGER CHECK (gramos_por_unidad IS NULL OR gramos_por_unidad > 0),
+        gramos_disponibles INTEGER
+      );
+      INSERT INTO productos (
+        id, nombre, categoria, precio, cantidad, stock_minimo, imagen,
+        codigo_barras, activo, tipo, gramos_por_unidad, gramos_disponibles
+      )
+      SELECT
+        id, nombre, categoria, precio, cantidad, stock_minimo, imagen,
+        codigo_barras, activo, tipo, gramos_por_unidad, gramos_disponibles
+      FROM productos_legacy;
+      DROP TABLE productos_legacy;
+      CREATE INDEX idx_productos_nombre ON productos (nombre);
+    `);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+asegurarColumna('productos', 'es_promocion', 'INTEGER NOT NULL DEFAULT 0');
+
 asegurarColumna('movimientos_stock', 'lote_id', 'INTEGER');
 asegurarColumna('movimientos_stock', 'fecha_vencimiento', 'TEXT');
 asegurarColumna('movimientos_stock', 'cantidad_movimiento', 'INTEGER');

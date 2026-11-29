@@ -14,6 +14,7 @@ import ConfiguracionModal from './components/ConfiguracionModal.jsx';
 import Clientes from './components/Clientes.jsx';
 import Proveedores from './components/Proveedores.jsx';
 import Vencimientos from './components/Vencimientos.jsx';
+import Promociones from './components/Promociones.jsx';
 import {
   IconAlert,
   IconBox,
@@ -32,7 +33,6 @@ import {
   esProductoPeso,
   formatARS,
   normalizarProducto,
-  stockDisponible,
   subtotalProducto,
   todayLocal,
 } from './utils.js';
@@ -40,13 +40,14 @@ import {
 const TABS = [
   { id: 'inventario', etiqueta: 'Inventario', Icono: IconBox },
   { id: 'stock-bajo', etiqueta: 'Stock bajo', Icono: IconAlert },
-  { id: 'movimientos', etiqueta: 'Movimientos de stock', Icono: IconHistory },
+  { id: 'movimientos', etiqueta: 'Stock', Icono: IconHistory },
   { id: 'estadisticas', etiqueta: 'Estadísticas', Icono: IconChart },
   { id: 'clientes', etiqueta: 'Clientes', Icono: IconUsers },
   { id: 'caja', etiqueta: 'Caja', Icono: IconWallet },
   { id: 'categorias', etiqueta: 'Productos', Icono: IconTag },
   { id: 'proveedores', etiqueta: 'Proveedores', Icono: IconTruck },
   { id: 'vencimientos', etiqueta: 'Vencimientos', Icono: IconCalendar },
+  { id: 'promociones', etiqueta: 'Promociones', Icono: IconTag },
 ];
 
 const SECCIONES_EMPLEADO = [
@@ -83,13 +84,20 @@ function correspondeAvisoVencimiento(avisos, hoy) {
   return avisos.some((aviso) => correspondeUnAvisoVencimiento(aviso, hoy));
 }
 
-function vencimientosParaAvisos(vencimientos, avisos, hoy) {
-  const rangos = avisos
-    .filter((aviso) => correspondeUnAvisoVencimiento(aviso, hoy))
-    .map((aviso) => rangoAvisoVencimiento(aviso, hoy));
-  return vencimientos.filter((item) =>
-    rangos.some((rango) => item.fecha >= rango.desde && item.fecha <= rango.hasta)
-  );
+const MENSAJES_AVISO_VENCIMIENTO = {
+  dia: 'Hoy se vencen productos',
+  inicio_semana: 'Esta semana se vencen productos',
+  inicio_mes: 'Este mes se vencen productos',
+};
+
+const ORDEN_AVISOS_VENCIMIENTO = ['dia', 'inicio_semana', 'inicio_mes'];
+
+function avisoMasEspecifico(avisos, vencimientos, hoy) {
+  return ORDEN_AVISOS_VENCIMIENTO.find((aviso) => {
+    if (!avisos.includes(aviso) || !correspondeUnAvisoVencimiento(aviso, hoy)) return false;
+    const rango = rangoAvisoVencimiento(aviso, hoy);
+    return vencimientos.some((item) => item.fecha >= rango.desde && item.fecha <= rango.hasta);
+  });
 }
 
 function rangoAvisoVencimiento(aviso, hoy) {
@@ -113,8 +121,18 @@ export default function App() {
   const [productos, setProductos] = useState([]);
   const [productosTodos, setProductosTodos] = useState([]);
   const [categorias, setCategorias] = useState([]);
-  const [stockBajo, setStockBajo] = useState({ productos: [] });
+  const [resumenStock, setResumenStock] = useState({
+    activos: 0,
+    stockBajo: [],
+    sinStock: [],
+    sinMovimiento: [],
+    valorInventario: 0,
+    desde: '',
+  });
   const [cargandoStockBajo, setCargandoStockBajo] = useState(true);
+  const [columnaStockBajo, setColumnaStockBajo] = useState('todas');
+  const [promociones, setPromociones] = useState([]);
+  const [cargandoPromociones, setCargandoPromociones] = useState(true);
   const [caja, setCaja] = useState(null);
   const [cargandoCaja, setCargandoCaja] = useState(true);
   const [mostrarApertura, setMostrarApertura] = useState(false);
@@ -251,13 +269,10 @@ export default function App() {
         ]);
         if (cancelado) return;
         if (!correspondeAvisoVencimiento(config.avisos, ahora)) return;
-        const proximos = vencimientosParaAvisos(vencimientos, config.avisos, ahora);
-        if (proximos.length === 0) return;
+        const aviso = avisoMasEspecifico(config.avisos, vencimientos, ahora);
+        if (!aviso) return;
         sessionStorage.setItem(claveAviso, '1');
-        const nombres = proximos.slice(0, 3).map((item) => item.producto).join(', ');
-        notify(
-          `Hay ${proximos.length} ${proximos.length === 1 ? 'producto por vencer' : 'productos por vencer'}: ${nombres}${proximos.length > 3 ? '...' : ''}`
-        );
+        notify(MENSAJES_AVISO_VENCIMIENTO[aviso]);
       } catch {
         if (!cancelado) notify('No se pudieron cargar los avisos de vencimientos', 'error');
       }
@@ -342,20 +357,47 @@ export default function App() {
     let cancelado = false;
     setCargandoStockBajo(true);
     api
-      .getStockBajo()
+      .getResumenStock()
       .then((datos) => {
-          if (!cancelado) {
-            setStockBajo({
-              ...datos,
-              productos: (datos.productos ?? []).map(normalizarProducto),
-            });
-          }
+        if (!cancelado) {
+          setResumenStock({
+            ...datos,
+            stockBajo: (datos.stockBajo ?? []).map(normalizarProducto),
+            sinStock: (datos.sinStock ?? []).map(normalizarProducto),
+            sinMovimiento: (datos.sinMovimiento ?? []).map(normalizarProducto),
+          });
+        }
       })
       .catch((err) => {
         if (!cancelado) notify(err.message, 'error');
       })
       .finally(() => {
         if (!cancelado) setCargandoStockBajo(false);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [refreshKey, notify, sesion]);
+
+  useEffect(() => {
+    if (!sesion || !seccionesPermitidas(sesion).includes('promociones')) {
+      setPromociones([]);
+      setCargandoPromociones(false);
+      return undefined;
+    }
+    let cancelado = false;
+    setCargandoPromociones(true);
+    api
+      .getPromociones()
+      .then((datos) => {
+        if (!cancelado) setPromociones(datos);
+      })
+      .catch((err) => {
+        if (!cancelado) notify(err.message, 'error');
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoPromociones(false);
       });
 
     return () => {
@@ -419,29 +461,12 @@ export default function App() {
 
   function agregarAlCarrito(producto, cantidadSolicitada = 1) {
     const normalizado = normalizarProducto(producto);
-    const peso = esProductoPeso(normalizado);
-    const etiqueta = peso ? 'g' : 'unidades';
     if (Number(normalizado.activo) === 0) {
       notify(`"${normalizado.nombre}" está deshabilitado y no se puede vender`, 'error');
       return 0;
     }
 
-    const totalDisponible = stockDisponible(normalizado);
-    if (totalDisponible <= 0) {
-      notify(`No hay stock disponible de "${normalizado.nombre}"`, 'error');
-      return 0;
-    }
-
-    const existente = carrito.find((item) => item.producto.id === normalizado.id);
-    const enCarrito = existente?.cantidad ?? 0;
-    const disponible = totalDisponible - enCarrito;
-    if (disponible <= 0) {
-      notify(`Ya agregaste todo el stock disponible de "${normalizado.nombre}"`, 'error');
-      return 0;
-    }
-
-    const solicitada = Math.max(1, Math.floor(Number(cantidadSolicitada) || 1));
-    const agregar = Math.min(solicitada, disponible);
+    const agregar = Math.max(1, Math.floor(Number(cantidadSolicitada) || 1));
 
     setCarrito((actual) => {
       const item = actual.find(({ producto: actualProducto }) => actualProducto.id === normalizado.id);
@@ -455,12 +480,6 @@ export default function App() {
       return [...actual, { producto: normalizado, cantidad: agregar }];
     });
 
-    if (agregar < solicitada) {
-      notify(
-        `Solo quedaban ${disponible} ${etiqueta} de "${normalizado.nombre}". Se agregaron ${agregar}.`,
-        'error'
-      );
-    }
     return agregar;
   }
 
@@ -468,10 +487,7 @@ export default function App() {
     setCarrito((actual) =>
       actual.map((item) => {
         if (item.producto.id !== productoId) return item;
-        const cantidad = Math.min(
-          stockDisponible(item.producto),
-          Math.max(1, item.cantidad + delta)
-        );
+        const cantidad = Math.max(1, item.cantidad + delta);
         return { ...item, cantidad };
       })
     );
@@ -484,10 +500,7 @@ export default function App() {
     setCarrito((actual) =>
       actual.map((item) => {
         if (item.producto.id !== productoId) return item;
-        const cantidad = Math.min(
-          stockDisponible(item.producto),
-          Math.max(1, Math.floor(numero))
-        );
+        const cantidad = Math.max(1, Math.floor(numero));
         return { ...item, cantidad };
       })
     );
@@ -508,6 +521,26 @@ export default function App() {
     return creado;
   }
 
+  async function guardarPromocion(datos, id = null) {
+    const guardada = id
+      ? await api.actualizarPromocion(id, datos)
+      : await api.crearPromocion(datos);
+    setRefreshKey((valor) => valor + 1);
+    notify(`Promoción ${guardada.nombre} ${id ? 'modificada' : 'creada'} con exito`);
+    return guardada;
+  }
+
+  async function cambiarEstadoPromocion(promocion) {
+    const actualizada = await api.cambiarEstadoPromocion(promocion.id, !promocion.activo);
+    setRefreshKey((valor) => valor + 1);
+    notify(
+      actualizada.activo
+        ? `Promoción ${actualizada.nombre} activada`
+        : `Promoción ${actualizada.nombre} desactivada`
+    );
+    return actualizada;
+  }
+
   async function editarProducto(id, datos) {
     const anterior = productosTodos.find((producto) => producto.id === id);
     const actualizado = normalizarProducto(await api.actualizarProducto(id, datos));
@@ -516,10 +549,7 @@ export default function App() {
       actual
         .map((item) =>
           item.producto.id === id
-            ? {
-                producto: actualizado,
-                cantidad: Math.min(item.cantidad, stockDisponible(actualizado)),
-              }
+            ? { ...item, producto: actualizado }
             : item
         )
         .filter(
@@ -795,7 +825,10 @@ export default function App() {
                 key={id}
                 type="button"
                 className={`tab ${tab === id ? 'active' : ''}`}
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  if (id === 'stock-bajo') setColumnaStockBajo('todas');
+                  setTab(id);
+                }}
                 aria-current={tab === id ? 'page' : undefined}
               >
                 <Icono size={18} />
@@ -805,8 +838,8 @@ export default function App() {
                     {carrito.reduce((suma, item) => suma + item.cantidad, 0)}
                   </span>
                 )}
-                {id === 'stock-bajo' && stockBajo.productos.length > 0 && (
-                  <span className="tab-badge warning">{stockBajo.productos.length}</span>
+                {id === 'stock-bajo' && resumenStock.stockBajo.length > 0 && (
+                  <span className="tab-badge warning">{resumenStock.stockBajo.length}</span>
                 )}
               </button>
             ))}
@@ -853,8 +886,10 @@ export default function App() {
 
         {tab === 'stock-bajo' && (
           <StockBajo
-            datos={stockBajo}
+            datos={resumenStock}
             cargando={cargandoStockBajo}
+            columna={columnaStockBajo}
+            onCambiarColumna={setColumnaStockBajo}
             onIrAInventario={() => setTab('inventario')}
             onIrAMovimientos={
               seccionesVisibles.includes('movimientos') ? () => setTab('movimientos') : null
@@ -862,7 +897,16 @@ export default function App() {
           />
         )}
 
-        {tab === 'movimientos' && <MovimientosStock refreshKey={refreshKey} />}
+        {tab === 'movimientos' && (
+          <MovimientosStock
+            refreshKey={refreshKey}
+            resumen={resumenStock}
+            onIrAStockBajo={(columna) => {
+              setColumnaStockBajo(columna);
+              setTab('stock-bajo');
+            }}
+          />
+        )}
 
         {tab === 'estadisticas' && <Ventas refreshKey={refreshKey} onEditarVenta={editarVenta} />}
 
@@ -899,6 +943,20 @@ export default function App() {
         {tab === 'proveedores' && <Proveedores onAviso={notify} />}
 
         {tab === 'vencimientos' && <Vencimientos onAviso={notify} />}
+
+        {tab === 'promociones' && (
+          <Promociones
+            promociones={promociones}
+            productos={productosTodos.filter(
+              (producto) =>
+                Number(producto.esPromocion) !== 1 && producto.tipo === 'unidad'
+            )}
+            refreshKey={refreshKey}
+            cargando={cargandoPromociones}
+            onGuardar={guardarPromocion}
+            onCambiarEstado={cambiarEstadoPromocion}
+          />
+        )}
         </main>
       </div>
 

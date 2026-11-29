@@ -78,7 +78,7 @@ export default function ProductoForm({ categorias, onCrear, onCerrar }) {
       setError('Ingresá un precio válido');
       return;
     }
-    if (form.cantidad === '' || Number(form.cantidad) < 0) {
+    if (form.cantidad === '' || !Number.isInteger(Number(form.cantidad))) {
       setError('Ingresá una cantidad válida');
       return;
     }
@@ -205,7 +205,6 @@ export default function ProductoForm({ categorias, onCrear, onCerrar }) {
             <input
               id="cantidad"
               type="number"
-              min="0"
               step="1"
               value={form.cantidad}
               placeholder="0"

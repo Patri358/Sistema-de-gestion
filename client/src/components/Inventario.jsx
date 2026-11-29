@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api } from '../api.js';
 import {
   IconBarcode,
@@ -21,28 +21,27 @@ function estadoStock(cantidad) {
 
 function ProductoCard({ producto, enCarrito, onAgregar }) {
   const peso = esProductoPeso(producto);
+  const promocion = Number(producto.esPromocion) === 1;
+  const componentes = promocion ? producto.componentes ?? [] : [];
   const stock = estadoStock(producto.cantidad);
   const deshabilitado = Number(producto.activo) === 0;
   const sinStock = stockDisponible(producto) <= 0;
-  const disponible = Math.max(0, stockDisponible(producto) - enCarrito);
-  const alMaximo = disponible <= 0;
-  const bloqueado = deshabilitado || sinStock;
+  const bloqueado = deshabilitado;
   const paso = peso ? 100 : 1;
   const sufijo = peso ? ' g' : '';
-  const [cantidad, setCantidad] = useState(peso ? Math.min(paso, Math.max(0, disponible)) : 1);
-
-  useEffect(() => {
-    setCantidad((actual) => Math.min(Math.max(0, actual), Math.max(0, disponible)));
-  }, [disponible]);
+  const [cantidad, setCantidad] = useState(peso ? paso : 1);
 
   function cambiarCantidad(valor) {
     const numero = Number(valor);
     if (!Number.isFinite(numero)) return;
-    setCantidad(Math.min(Math.max(0, Math.floor(numero)), Math.max(0, disponible)));
+    setCantidad(Math.max(0, Math.floor(numero)));
   }
 
   return (
-    <article className={`product-card ${deshabilitado ? 'deshabilitado' : ''}`}>
+    <article
+      className={`product-card ${deshabilitado ? 'deshabilitado' : ''} ${promocion ? 'promocion' : ''}`}
+      data-promocion={promocion ? 'true' : undefined}
+    >
       <div className="product-media">
         {producto.imagen ? (
           <img src={producto.imagen} alt={producto.nombre} loading="lazy" />
@@ -52,6 +51,7 @@ function ProductoCard({ producto, enCarrito, onAgregar }) {
             <IconImage size={22} />
           </div>
         )}
+        {promocion && <span className="media-tag promo">Promoción</span>}
         {deshabilitado && <span className="media-tag">Deshabilitado</span>}
         {!deshabilitado && sinStock && <span className="media-tag">Sin stock</span>}
 
@@ -90,30 +90,49 @@ function ProductoCard({ producto, enCarrito, onAgregar }) {
           </span>
         </div>
 
+        {promocion && (
+          <div className="promo-componentes">
+            <strong>Incluye</strong>
+            {componentes.length === 0 ? (
+              <span>Sin productos configurados</span>
+            ) : (
+              componentes.map((componente) => (
+                <span key={componente.productoId}>
+                  {componente.cantidad} × {componente.nombre}
+                </span>
+              ))
+            )}
+            {Number(producto.ahorro) > 0 && (
+              <span className="promo-ahorro">
+                Ahorrás {formatARS(producto.ahorro)}
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="product-buy-row">
           <div className="qty-picker">
             <button
               type="button"
               aria-label={`Restar ${peso ? 'gramos' : 'una unidad'} de ${producto.nombre}`}
               onClick={() => cambiarCantidad(cantidad - paso)}
-              disabled={bloqueado || alMaximo || cantidad <= 0}
+              disabled={bloqueado || cantidad <= 0}
             >
               <IconMinus size={14} />
             </button>
             <input
               type="number"
               min="0"
-              max={Math.max(0, disponible)}
               value={cantidad}
               aria-label={`${peso ? 'Gramos' : 'Cantidad'} de ${producto.nombre}`}
               onChange={(e) => cambiarCantidad(e.target.value)}
-              disabled={bloqueado || alMaximo}
+              disabled={bloqueado}
             />
             <button
               type="button"
               aria-label={`Sumar ${peso ? 'gramos' : 'una unidad'} de ${producto.nombre}`}
               onClick={() => cambiarCantidad(cantidad + paso)}
-              disabled={bloqueado || alMaximo || cantidad >= disponible}
+              disabled={bloqueado}
             >
               <IconPlus size={14} />
             </button>
@@ -123,22 +142,20 @@ function ProductoCard({ producto, enCarrito, onAgregar }) {
             type="button"
             className="btn btn-primary btn-sm product-add"
             onClick={() => onAgregar(producto, cantidad)}
-            disabled={bloqueado || alMaximo || cantidad <= 0}
+            disabled={bloqueado || cantidad <= 0}
           >
             <IconCart size={16} />
             {deshabilitado
               ? 'Deshabilitado'
               : sinStock
               ? 'Sin stock'
-              : alMaximo
-                ? `En el carrito (${enCarrito}${sufijo})`
-                : cantidad <= 0
-                  ? 'Ingresá una cantidad'
-                  : cantidad > 1
-                    ? `Agregar ${cantidad}${sufijo}`
-                    : enCarrito > 0
-                      ? 'Agregar otro'
-                      : 'Agregar al carrito'}
+              : cantidad <= 0
+                ? 'Ingresá una cantidad'
+                : cantidad > 1
+                  ? `Agregar ${cantidad}${sufijo}`
+                  : enCarrito > 0
+                    ? 'Agregar otro'
+                    : 'Agregar al carrito'}
           </button>
         </div>
       </div>
@@ -334,7 +351,15 @@ export default function Inventario({
           </div>
         ) : (
           <div className="product-grid">
-            {productos.map((producto) => (
+            {productos
+              .filter(
+                (producto) =>
+                  !(
+                    Number(producto.esPromocion ?? producto.es_promocion) === 1 &&
+                    Number(producto.activo) === 0
+                  )
+              )
+              .map((producto) => (
               <ProductoCard
                 key={producto.id}
                 producto={producto}

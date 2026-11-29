@@ -18,13 +18,14 @@ import {
 const PERMISOS_USUARIO = [
   { id: 'inventario', etiqueta: 'Inventario' },
   { id: 'stock-bajo', etiqueta: 'Stock bajo' },
-  { id: 'movimientos', etiqueta: 'Movimientos de stock' },
+  { id: 'movimientos', etiqueta: 'Stock' },
   { id: 'estadisticas', etiqueta: 'Estadísticas' },
   { id: 'clientes', etiqueta: 'Clientes' },
   { id: 'caja', etiqueta: 'Caja' },
   { id: 'categorias', etiqueta: 'Productos' },
   { id: 'proveedores', etiqueta: 'Proveedores' },
   { id: 'vencimientos', etiqueta: 'Vencimientos' },
+  { id: 'promociones', etiqueta: 'Promociones' },
 ];
 
 const PERMISOS_EMPLEADO = [

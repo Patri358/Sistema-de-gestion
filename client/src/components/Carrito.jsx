@@ -14,7 +14,6 @@ import {
   esProductoPeso,
   formatARS,
   iniciales,
-  stockDisponible,
   subtotalProducto,
 } from '../utils.js';
 
@@ -169,7 +168,6 @@ export default function Carrito({
             {carrito.map(({ producto, cantidad }) => {
               const peso = esProductoPeso(producto);
               const paso = peso ? 100 : 1;
-              const maximo = stockDisponible(producto);
               return (
                 <div key={producto.id} className="cart-item">
                   <div className="cart-thumb">
@@ -223,7 +221,6 @@ export default function Carrito({
                     <input
                       type="number"
                       min="1"
-                      max={maximo}
                       value={cantidad}
                       aria-label={`${peso ? 'Gramos' : 'Cantidad'} de ${producto.nombre} en el carrito`}
                       onChange={(e) => onFijarCantidad(producto.id, e.target.value)}
@@ -232,7 +229,6 @@ export default function Carrito({
                       type="button"
                       aria-label={`Agregar ${peso ? '100 gramos' : 'una unidad'} de ${producto.nombre}`}
                       onClick={() => onCambiarCantidad(producto.id, paso)}
-                      disabled={cantidad >= maximo}
                     >
                       <IconPlus size={14} />
                     </button>

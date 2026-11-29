@@ -39,7 +39,7 @@ export default function EditarProductoModal({ producto, categorias, onGuardar, o
 
   function sumarStock(extra) {
     setForm((actual) => {
-      const actualCantidad = Math.max(0, Math.floor(Number(actual.cantidad) || 0));
+      const actualCantidad = Math.floor(Number(actual.cantidad) || 0);
       return { ...actual, cantidad: String(actualCantidad + extra) };
     });
   }
@@ -88,8 +88,8 @@ export default function EditarProductoModal({ producto, categorias, onGuardar, o
       setError('Ingresá un precio válido');
       return;
     }
-    if (form.cantidad === '' || !Number.isInteger(Number(form.cantidad)) || Number(form.cantidad) < 0) {
-      setError('La cantidad debe ser un número entero mayor o igual a 0');
+    if (form.cantidad === '' || !Number.isInteger(Number(form.cantidad))) {
+      setError('La cantidad debe ser un número entero');
       return;
     }
     if (esPeso) {
@@ -228,7 +228,6 @@ export default function EditarProductoModal({ producto, categorias, onGuardar, o
             <input
               id="editar-cantidad"
               type="number"
-              min="0"
               step="1"
               value={form.cantidad}
               onChange={(e) => setCampo('cantidad', e.target.value)}

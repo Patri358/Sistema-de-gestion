@@ -87,6 +87,24 @@ export const api = {
   getStockBajo() {
     return request('/productos/stock-bajo');
   },
+  getPromociones() {
+    return request('/promociones');
+  },
+  crearPromocion(datos) {
+    return request('/promociones', { method: 'POST', body: JSON.stringify(datos) });
+  },
+  actualizarPromocion(id, datos) {
+    return request(`/promociones/${id}`, { method: 'PUT', body: JSON.stringify(datos) });
+  },
+  cambiarEstadoPromocion(id, activo) {
+    return request(`/promociones/${id}/estado`, {
+      method: 'PATCH',
+      body: JSON.stringify({ activo }),
+    });
+  },
+  getResumenStock() {
+    return request('/stock/resumen');
+  },
   buscarProductoCodigo(codigo) {
     const params = new URLSearchParams({ codigo });
     return request(`/productos/buscar-codigo?${params.toString()}`);

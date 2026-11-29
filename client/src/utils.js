@@ -17,7 +17,7 @@ export function normalizarProducto(producto) {
   const tipo = producto?.tipo === 'peso' ? 'peso' : 'unidad';
   const gramosPorUnidad =
     Number(producto?.gramosPorUnidad ?? producto?.gramos_por_unidad) || null;
-  const cantidad = Math.max(0, Math.floor(Number(producto?.cantidad) || 0));
+  const cantidad = Math.floor(Number(producto?.cantidad) || 0);
   const gramosPorUnidadValidos = tipo === 'peso' && gramosPorUnidad > 0 ? gramosPorUnidad : null;
   const gramosDisponibles = Math.max(
     0,
@@ -25,7 +25,11 @@ export function normalizarProducto(producto) {
   );
 
   const gramosTotales = gramosPorUnidadValidos
-    ? Math.max(0, (cantidad - 1) * gramosPorUnidadValidos + Math.min(gramosDisponibles, gramosPorUnidadValidos))
+    ? cantidad > 0
+      ? (cantidad - 1) * gramosPorUnidadValidos + Math.min(gramosDisponibles, gramosPorUnidadValidos)
+      : cantidad < 0
+        ? cantidad * gramosPorUnidadValidos + Math.min(gramosDisponibles, gramosPorUnidadValidos)
+        : Math.min(gramosDisponibles, gramosPorUnidadValidos)
     : null;
 
   return {

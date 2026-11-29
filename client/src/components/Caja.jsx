@@ -14,7 +14,7 @@ function ListaMetodos({ resumen }) {
         <div className="caja-metodo-row" key={metodo.metodoPago}>
           <span className="caja-metodo-nombre">{metodo.metodoPago}</span>
           <span className="caja-metodo-cantidad">
-            {metodo.cantidad} {metodo.cantidad === 1 ? 'venta' : 'ventias'}
+            {metodo.cantidad} {metodo.cantidad === 1 ? 'venta' : 'ventas'}
           </span>
           <strong>{formatARS(metodo.total)}</strong>
         </div>
