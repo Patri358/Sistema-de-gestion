@@ -131,6 +131,7 @@ const SECCIONES_USUARIO = [
   'estadisticas',
   'clientes',
   'caja',
+  'turnos',
   'categorias',
   'proveedores',
   'vencimientos',
@@ -145,6 +146,8 @@ const PERMISOS_EMPLEADO = [
   'vencimientos',
 ];
 
+const PERMISOS_ENCARGADO = [...PERMISOS_EMPLEADO, 'turnos'];
+
 function parseRolUsuario(raw) {
   const rol = String(raw ?? '');
   if (!['admin', 'empleado', 'encargado'].includes(rol)) {
@@ -158,9 +161,9 @@ function permisosUsuario(fila) {
   if (fila?.rol === 'empleado') return [...PERMISOS_EMPLEADO];
   try {
     const guardados = JSON.parse(fila?.permisos ?? '[]');
-    if (!Array.isArray(guardados)) return [...PERMISOS_EMPLEADO];
+    if (!Array.isArray(guardados)) return [...PERMISOS_ENCARGADO];
     return SECCIONES_USUARIO.filter(
-      (seccion) => PERMISOS_EMPLEADO.includes(seccion) || guardados.includes(seccion)
+      (seccion) => PERMISOS_ENCARGADO.includes(seccion) || guardados.includes(seccion)
     );
   } catch {
     return [];
@@ -176,7 +179,7 @@ function parsePermisosUsuario(rol, raw) {
     throw httpError(400, `Sección no válida: ${invalidos.join(', ')}`);
   }
   return SECCIONES_USUARIO.filter(
-    (seccion) => PERMISOS_EMPLEADO.includes(seccion) || permitidos.includes(seccion)
+    (seccion) => PERMISOS_ENCARGADO.includes(seccion) || permitidos.includes(seccion)
   );
 }
 
@@ -202,6 +205,56 @@ function usuarioPublico(fila) {
 function nombreUsuarioCaja(id) {
   if (id === null || id === undefined) return 'Sin registro';
   return db.prepare('SELECT nombre FROM usuarios WHERE id = ?').get(id)?.nombre ?? 'Usuario eliminado';
+}
+
+function turnosPorUsuario() {
+  const filas = db
+    .prepare(
+      `SELECT id, dia, fecha_apertura, fecha_cierre, abierto_por, cerrado_por
+       FROM cajas ORDER BY fecha_apertura DESC, id DESC`
+    )
+    .all();
+  const mapa = new Map();
+
+  function registro(id) {
+    if (!mapa.has(id)) {
+      mapa.set(id, { abiertos: 0, cerrados: 0, turnos: [] });
+    }
+    return mapa.get(id);
+  }
+
+  for (const fila of filas) {
+    const participantes = new Map();
+    if (fila.abierto_por !== null && fila.abierto_por !== undefined) {
+      participantes.set(fila.abierto_por, { apertura: true, cierre: false });
+    }
+    if (fila.cerrado_por !== null && fila.cerrado_por !== undefined) {
+      const actual = participantes.get(fila.cerrado_por) ?? { apertura: false, cierre: false };
+      participantes.set(fila.cerrado_por, { ...actual, cierre: true });
+    }
+
+    for (const [id, participacion] of participantes) {
+      const datos = registro(id);
+      if (participacion.apertura) datos.abiertos += 1;
+      if (participacion.cierre) datos.cerrados += 1;
+      datos.turnos.push({
+        id: fila.id,
+        dia: fila.dia,
+        fechaApertura: fila.fecha_apertura,
+        fechaCierre: fila.fecha_cierre,
+        abiertoPor: nombreUsuarioCaja(fila.abierto_por),
+        cerradoPor: nombreUsuarioCaja(fila.cerrado_por),
+        participacion:
+          participacion.apertura && participacion.cierre
+            ? 'Apertura y cierre'
+            : participacion.apertura
+              ? 'Apertura'
+              : 'Cierre',
+      });
+    }
+  }
+
+  return mapa;
 }
 
 function autenticar(req, _res, next) {
@@ -1017,6 +1070,36 @@ function estadoCaja(dia = localDay()) {
   };
 }
 
+function listadoTurnos() {
+  const filas = db
+    .prepare('SELECT * FROM cajas ORDER BY fecha_apertura DESC, id DESC')
+    .all();
+  const turnos = filas.map((fila) => {
+    const sesion = cajaConResumen(fila);
+    return {
+      id: sesion.id,
+      dia: sesion.dia,
+      fechaApertura: sesion.fechaApertura,
+      fechaCierre: sesion.fechaCierre,
+      abierta: sesion.montoCierre === null,
+      abiertoPor: sesion.abiertoPor,
+      montoApertura: sesion.montoApertura,
+      montoCierre: sesion.montoCierre,
+      ventas: sesion.resumen.totalVentas,
+      diferencia: sesion.resumen.diferencia,
+    };
+  });
+
+  return {
+    totales: {
+      cantidad: turnos.length,
+      abiertos: turnos.filter((turno) => turno.abierta).length,
+      cerrados: turnos.filter((turno) => !turno.abierta).length,
+    },
+    turnos,
+  };
+}
+
 app.post('/api/login', (req, res, next) => {
   try {
     const nombre = String(req.body?.usuario ?? '').trim();
@@ -1043,12 +1126,21 @@ app.get('/api/sesion', (req, res) => {
 });
 
 app.get('/api/usuarios', soloAdmin, (_req, res) => {
+  const turnos = turnosPorUsuario();
   const usuarios = db
     .prepare(
       'SELECT id, nombre, rol, permisos, creado_en FROM usuarios ORDER BY nombre COLLATE NOCASE ASC'
     )
     .all()
-    .map(usuarioPublico);
+    .map((usuario) => {
+      const datosTurnos = turnos.get(usuario.id) ?? { abiertos: 0, cerrados: 0, turnos: [] };
+      return {
+        ...usuarioPublico(usuario),
+        turnosAbiertos: datosTurnos.abiertos,
+        turnosCerrados: datosTurnos.cerrados,
+        turnos: datosTurnos.turnos,
+      };
+    });
   res.json({ usuarios });
 });
 
@@ -1565,6 +1657,10 @@ app.post('/api/movimientos-stock/baja', puedeSeccion('movimientos'), (req, res, 
 
 app.get('/api/caja', puedeSeccion('caja'), (_req, res) => {
   res.json(estadoCaja());
+});
+
+app.get('/api/turnos', puedeSeccion('turnos'), (_req, res) => {
+  res.json(listadoTurnos());
 });
 
 app.post('/api/caja/abrir', puedeSeccion('caja'), (req, res, next) => {

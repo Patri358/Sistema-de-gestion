@@ -224,7 +224,7 @@ export default function Inventario({
     <div className="productos-panel">
       <div className="page-head">
         <div>
-          <h1>Inventario</h1>
+          <h1>Punto de venta</h1>
           <p>Buscá por nombre o código de barra y armá el carrito.</p>
         </div>
         <span className="count-pill">

@@ -74,6 +74,7 @@ img {
 }
 
 input[type='text'],
+input[type='password'],
 input[type='number'],
 input[type='search'],
 input[type='date'],
@@ -86,6 +87,7 @@ select {
   color: var(--text);
   font-size: 0.9rem;
   outline: none;
+  box-shadow: none;
   transition: border-color 0.16s, box-shadow 0.16s;
 }
 
@@ -273,6 +275,30 @@ select:focus {
   border-color: var(--primary);
   transform: rotate(45deg);
   box-shadow: 0 6px 18px rgba(37, 99, 235, 0.2);
+}
+
+.configuracion-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.configuracion-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--primary);
+}
+
+.configuracion-header h1 {
+  margin: 0;
+}
+
+.configuracion-header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 
 .config-layout {
@@ -1993,6 +2019,282 @@ button.stock-metrica:hover {
   margin-bottom: 16px;
 }
 
+.empleados-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.empleados-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(340px, 0.9fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.empleados-listado,
+.empleados-form {
+  padding: 18px;
+}
+
+.empleados-listado-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+  color: var(--primary);
+}
+
+.empleados-listado-head h2 {
+  margin: 0;
+  font-size: 1.02rem;
+  color: var(--text);
+}
+
+.empleados-listado-head p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.empleados-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 250px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.empleado-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 13px;
+  background: var(--surface-2);
+}
+
+.empleado-card.editando {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.empleado-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.empleado-identidad {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.empleado-identidad strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empleado-turnos-resumen {
+  display: flex;
+  gap: 16px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.empleado-turnos-resumen strong {
+  color: var(--text);
+  font-size: 0.95rem;
+}
+
+.empleado-turnos {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.empleado-turnos ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.empleado-turnos li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.empleado-turnos li strong {
+  color: var(--text);
+}
+
+.turno-dia {
+  min-width: 72px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.turno-participacion {
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.empleado-sin-turnos {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.empleados-form .config-usuario-form {
+  margin: 0;
+}
+
+@media (max-width: 1000px) {
+  .empleados-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .empleados-lista {
+    max-height: none;
+  }
+}
+
+.turnos-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.turnos-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.turnos-header h1 {
+  margin: 0;
+}
+
+.turnos-header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.turnos-total {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--primary);
+}
+
+.turnos-total strong {
+  display: block;
+  color: var(--text);
+  font-size: 1.5rem;
+  line-height: 1.1;
+}
+
+.turnos-total span {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.turnos-tabla-wrap {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.turnos-tabla {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.turnos-tabla th,
+.turnos-tabla td {
+  padding: 12px 14px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+
+.turnos-tabla th {
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.turnos-tabla tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.turnos-tabla td small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.turno-en-curso {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.turno-diferencia-positiva {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.turno-diferencia-negativa {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.turnos-estado {
+  padding: 40px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .turnos-header {
+    align-items: flex-start;
+  }
+}
+
 .promociones-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -2125,21 +2427,6 @@ button.stock-metrica:hover {
 .promocion-form-imagen {
   grid-column: 2;
   grid-row: 1 / span 2;
-}
-
-.promocion-imagen-preview {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.promocion-imagen-preview img {
-  width: 56px;
-  height: 56px;
-  object-fit: cover;
-  border-radius: 8px;
-  border: 1px solid var(--border);
 }
 
 .promocion-items {
@@ -4798,6 +5085,7 @@ button.stock-metrica:hover {
 }
 
 :root[data-theme='dark'] input[type='text'],
+:root[data-theme='dark'] input[type='password'],
 :root[data-theme='dark'] input[type='number'],
 :root[data-theme='dark'] input[type='search'],
 :root[data-theme='dark'] input[type='date'],

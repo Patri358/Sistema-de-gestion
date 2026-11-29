@@ -215,6 +215,9 @@ export const api = {
   getCaja() {
     return request('/caja');
   },
+  getTurnos() {
+    return request('/turnos');
+  },
   abrirCaja(montoApertura) {
     return request('/caja/abrir', {
       method: 'POST',

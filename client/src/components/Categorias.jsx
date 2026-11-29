@@ -180,7 +180,7 @@ export default function Productos({
             className="btn btn-secondary btn-sm"
             onClick={onIrAInventario}
           >
-            Ir al inventario
+            Ir al punto de venta
           </button>
           <button
             type="button"

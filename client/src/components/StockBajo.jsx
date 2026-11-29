@@ -206,7 +206,7 @@ export default function StockBajo({
           <h2>Todo el stock está al día</h2>
           <p>No hay productos en alerta en este momento.</p>
           <button type="button" className="btn btn-secondary" onClick={onIrAInventario}>
-            Ir al inventario
+            Ir al punto de venta
           </button>
         </div>
       ) : (

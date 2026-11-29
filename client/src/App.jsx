@@ -8,10 +8,13 @@ import Ventas from './components/Ventas.jsx';
 import Productos from './components/Categorias.jsx';
 import StockBajo from './components/StockBajo.jsx';
 import Caja from './components/Caja.jsx';
+import Turnos from './components/Turnos.jsx';
+import Modal from './components/Modal.jsx';
 import AbrirCajaModal from './components/AbrirCajaModal.jsx';
 import MovimientosStock from './components/MovimientosStock.jsx';
-import ConfiguracionModal from './components/ConfiguracionModal.jsx';
+import Configuracion from './components/Configuracion.jsx';
 import Clientes from './components/Clientes.jsx';
+import Empleados from './components/Empleados.jsx';
 import Proveedores from './components/Proveedores.jsx';
 import Vencimientos from './components/Vencimientos.jsx';
 import Promociones from './components/Promociones.jsx';
@@ -20,6 +23,7 @@ import {
   IconBox,
   IconCalendar,
   IconChart,
+  IconClock,
   IconHistory,
   IconLogout,
   IconSettings,
@@ -38,16 +42,19 @@ import {
 } from './utils.js';
 
 const TABS = [
-  { id: 'inventario', etiqueta: 'Inventario', Icono: IconBox },
+  { id: 'inventario', etiqueta: 'Punto de venta', Icono: IconBox },
   { id: 'stock-bajo', etiqueta: 'Stock bajo', Icono: IconAlert },
   { id: 'movimientos', etiqueta: 'Stock', Icono: IconHistory },
   { id: 'estadisticas', etiqueta: 'Estadísticas', Icono: IconChart },
   { id: 'clientes', etiqueta: 'Clientes', Icono: IconUsers },
+  { id: 'empleados', etiqueta: 'Empleados', Icono: IconUsers },
   { id: 'caja', etiqueta: 'Caja', Icono: IconWallet },
+  { id: 'turnos', etiqueta: 'Turnos', Icono: IconClock },
   { id: 'categorias', etiqueta: 'Productos', Icono: IconTag },
   { id: 'proveedores', etiqueta: 'Proveedores', Icono: IconTruck },
   { id: 'vencimientos', etiqueta: 'Vencimientos', Icono: IconCalendar },
   { id: 'promociones', etiqueta: 'Promociones', Icono: IconTag },
+  { id: 'configuracion', etiqueta: 'Configuración', Icono: IconSettings },
 ];
 
 const SECCIONES_EMPLEADO = [
@@ -56,14 +63,17 @@ const SECCIONES_EMPLEADO = [
   'clientes',
   'caja',
   'vencimientos',
+  'configuracion',
 ];
+
+const SECCIONES_ENCARGADO = [...SECCIONES_EMPLEADO, 'turnos'];
 
 function seccionesPermitidas(usuario) {
   if (!usuario || usuario.rol === 'admin') return TABS.map(({ id }) => id);
   if (usuario.rol === 'empleado' || usuario.rol !== 'encargado') return SECCIONES_EMPLEADO;
   const guardadas = Array.isArray(usuario.permisos) ? usuario.permisos : [];
   return TABS.map(({ id }) => id).filter(
-    (id) => SECCIONES_EMPLEADO.includes(id) || guardadas.includes(id)
+    (id) => SECCIONES_ENCARGADO.includes(id) || guardadas.includes(id)
   );
 }
 
@@ -135,7 +145,11 @@ export default function App() {
   const [cargandoPromociones, setCargandoPromociones] = useState(true);
   const [caja, setCaja] = useState(null);
   const [cargandoCaja, setCargandoCaja] = useState(true);
+  const [turnos, setTurnos] = useState([]);
+  const [totalesTurnos, setTotalesTurnos] = useState({ cantidad: 0 });
+  const [cargandoTurnos, setCargandoTurnos] = useState(true);
   const [mostrarApertura, setMostrarApertura] = useState(false);
+  const [confirmarCerrarSesion, setConfirmarCerrarSesion] = useState(false);
   const cajaSolicitud = useRef(0);
   const aperturaPreguntada = useRef(false);
   const ultimoAviso = useRef({ mensaje: '', momento: 0 });
@@ -145,7 +159,6 @@ export default function App() {
   const [cargando, setCargando] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
   const [comprando, setComprando] = useState(false);
-  const [mostrarConfiguracion, setMostrarConfiguracion] = useState(false);
   const [sesion, setSesion] = useState(null);
   const [verificandoSesion, setVerificandoSesion] = useState(() => Boolean(leerToken()));
   const [usuarios, setUsuarios] = useState([]);
@@ -204,18 +217,18 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    function finalizarSesion() {
-      limpiarToken();
-      setSesion(null);
-      setCarrito([]);
-      setMostrarConfiguracion(false);
-      setMostrarApertura(false);
-    }
+  const finalizarSesion = useCallback(() => {
+    limpiarToken();
+    setSesion(null);
+    setCarrito([]);
+    setMostrarApertura(false);
+    setConfirmarCerrarSesion(false);
+  }, []);
 
+  useEffect(() => {
     window.addEventListener('sesion-expirada', finalizarSesion);
     return () => window.removeEventListener('sesion-expirada', finalizarSesion);
-  }, []);
+  }, [finalizarSesion]);
 
   useEffect(() => {
     function avisarErrorRed() {
@@ -231,8 +244,8 @@ export default function App() {
   }, [sesion, esAdmin, tab]);
 
   useEffect(() => {
-    if (mostrarConfiguracion && esAdmin) cargarUsuarios();
-  }, [mostrarConfiguracion, esAdmin]);
+    if (esAdmin && tab === 'empleados') cargarUsuarios();
+  }, [tab, esAdmin]);
 
   useEffect(() => {
     if (!sesion) return undefined;
@@ -416,7 +429,7 @@ export default function App() {
       .then((datos) => {
         if (cancelado || solicitud !== cajaSolicitud.current) return;
         setCaja(datos);
-        if (!datos.caja && (datos.sesiones?.length ?? 0) === 0 && !aperturaPreguntada.current) {
+        if (!datos.caja && Boolean(datos.ultimoCierre) && !aperturaPreguntada.current) {
           aperturaPreguntada.current = true;
           setMostrarApertura(true);
         }
@@ -432,6 +445,32 @@ export default function App() {
       cancelado = true;
     };
   }, [refreshKey, notify, sesion]);
+
+  useEffect(() => {
+    if (!sesion || tab !== 'turnos' || !seccionesPermitidas(sesion).includes('turnos')) {
+      return undefined;
+    }
+    let cancelado = false;
+    setCargandoTurnos(true);
+    api
+      .getTurnos()
+      .then((datos) => {
+        if (!cancelado) {
+          setTurnos(datos.turnos ?? []);
+          setTotalesTurnos(datos.totales ?? { cantidad: 0 });
+        }
+      })
+      .catch((err) => {
+        if (!cancelado) notify(err.message, 'error');
+      })
+      .finally(() => {
+        if (!cancelado) setCargandoTurnos(false);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [tab, refreshKey, sesion, notify]);
 
   useEffect(() => {
     function revisarCambioDeDia() {
@@ -655,6 +694,7 @@ export default function App() {
   async function cerrarCaja(montoCierre) {
     const datos = await api.cerrarCaja(montoCierre);
     cajaSolicitud.current += 1;
+    aperturaPreguntada.current = false;
     setCaja(datos);
     setCargandoCaja(false);
     const diferencia = datos.resumen.diferencia ?? 0;
@@ -729,15 +769,17 @@ export default function App() {
     setSesion(datos.usuario);
     setTab('inventario');
     setCarrito([]);
+    setMostrarApertura(false);
+    aperturaPreguntada.current = false;
     setRefreshKey((valor) => valor + 1);
   }
 
   function cerrarSesion() {
-    limpiarToken();
-    setSesion(null);
-    setCarrito([]);
-    setMostrarConfiguracion(false);
-    setMostrarApertura(false);
+    if (caja?.abierta) {
+      setConfirmarCerrarSesion(true);
+      return;
+    }
+    finalizarSesion();
   }
 
   async function confirmarVenta(metodoPago, opciones = {}) {
@@ -843,16 +885,6 @@ export default function App() {
                 )}
               </button>
             ))}
-
-            <button
-              type="button"
-              className={`tab ${mostrarConfiguracion ? 'active' : ''}`}
-              onClick={() => setMostrarConfiguracion(true)}
-              aria-label="Abrir configuración"
-            >
-              <IconSettings size={18} />
-              <span>Configuración</span>
-            </button>
           </nav>
         </aside>
 
@@ -914,6 +946,17 @@ export default function App() {
           <Clientes onAviso={notify} onCambio={() => setRefreshKey((valor) => valor + 1)} />
         )}
 
+        {tab === 'empleados' && esAdmin && (
+          <Empleados
+            usuarios={usuarios}
+            cargando={cargandoUsuarios}
+            usuarioActual={sesion}
+            onCreate={crearUsuario}
+            onUpdate={actualizarUsuario}
+            onDelete={eliminarUsuario}
+          />
+        )}
+
         {tab === 'caja' && (
           <Caja
             datos={caja}
@@ -922,6 +965,10 @@ export default function App() {
             onRetirarCaja={retirarCaja}
             onCerrarCaja={cerrarCaja}
           />
+        )}
+
+        {tab === 'turnos' && seccionesVisibles.includes('turnos') && (
+          <Turnos turnos={turnos} totales={totalesTurnos} cargando={cargandoTurnos} />
         )}
 
         {tab === 'categorias' && (
@@ -957,6 +1004,17 @@ export default function App() {
             onCambiarEstado={cambiarEstadoPromocion}
           />
         )}
+
+        {tab === 'configuracion' && (
+          <Configuracion
+            modoOscuro={modoOscuro}
+            onCambiarModo={setModoOscuro}
+            esAdmin={esAdmin}
+            onDescargarBase={descargarBase}
+            configVencimientos={configVencimientos}
+            onGuardarConfigVencimientos={guardarConfigVencimientos}
+          />
+        )}
         </main>
       </div>
 
@@ -974,22 +1032,28 @@ export default function App() {
         />
       )}
 
-      {mostrarConfiguracion && (
-        <ConfiguracionModal
-          modoOscuro={modoOscuro}
-          onCambiarModo={setModoOscuro}
-          esAdmin={esAdmin}
-          usuarioActual={sesion}
-          usuarios={usuarios}
-          cargandoUsuarios={cargandoUsuarios}
-          onCreate={crearUsuario}
-          onUpdate={actualizarUsuario}
-          onDelete={eliminarUsuario}
-          onDescargarBase={descargarBase}
-          configVencimientos={configVencimientos}
-          onGuardarConfigVencimientos={guardarConfigVencimientos}
-          onCerrar={() => setMostrarConfiguracion(false)}
-        />
+      {confirmarCerrarSesion && (
+        <Modal
+          titulo="Cerrar sesión"
+          icono={<IconAlert size={18} />}
+          onCerrar={() => setConfirmarCerrarSesion(false)}
+        >
+          <p className="confirm-text">
+            Vas a cerrar la sesión sin cerrar la caja. Otro usuario podrá cerrarla más tarde.
+          </p>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setConfirmarCerrarSesion(false)}
+            >
+              Cancelar
+            </button>
+            <button type="button" className="btn btn-danger" onClick={finalizarSesion}>
+              Cerrar sesión
+            </button>
+          </div>
+        </Modal>
       )}
 
       <ToastContainer

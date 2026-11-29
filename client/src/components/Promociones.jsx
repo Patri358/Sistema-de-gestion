@@ -154,28 +154,47 @@ function PromocionForm({ promocion, productos, onGuardar, onCerrar }) {
           />
         </div>
 
-        <div className="field promocion-form-imagen">
-          <label htmlFor="promocion-imagen">Imagen de la promo</label>
+        <div className="field producto-form-imagen promocion-form-imagen">
+          <span className="label">Imagen</span>
+          {form.imagen ? (
+            <div className="imagen-preview">
+              <img src={form.imagen} alt="Vista previa de la promoción" />
+              <div className="imagen-preview-acciones">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => inputImagen.current?.click()}
+                >
+                  Cambiar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost btn-sm"
+                  onClick={() => setForm((actual) => ({ ...actual, imagen: null }))}
+                >
+                  <IconX size={15} /> Quitar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="upload-box upload-box-compact"
+              onClick={() => inputImagen.current?.click()}
+              disabled={procesandoImagen}
+            >
+              <IconImage size={22} />
+              <span>{procesandoImagen ? 'Procesando imagen...' : 'Subir imagen'}</span>
+              <small>JPG, PNG o WEBP · se comprime automáticamente</small>
+            </button>
+          )}
           <input
-            id="promocion-imagen"
             ref={inputImagen}
             type="file"
             accept="image/*"
             onChange={handleImagen}
+            hidden
           />
-          {procesandoImagen && <small>Procesando imagen...</small>}
-          {form.imagen && (
-            <div className="promocion-imagen-preview">
-              <img src={form.imagen} alt="Vista previa de la promoción" />
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setForm((actual) => ({ ...actual, imagen: null }))}
-              >
-                <IconX size={14} /> Quitar imagen
-              </button>
-            </div>
-          )}
         </div>
 
         <div className="field promocion-form-precio">
